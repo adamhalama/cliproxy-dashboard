@@ -39,7 +39,7 @@ export function claudePlannedReset(
 export function resetUseConfirmation(entry: PlannedReset): string {
   return entry.provider === 'codex'
     ? `Use one banked reset on ${entry.label} now? Codex resets only apply when a limit is more than 20% used; otherwise nothing is used.`
-    : 'Use the Claude reset now? It refills the 5-hour and weekly limits. At low usage most of its value is wasted.';
+    : 'Use this Claude reset now? It clears only the limits listed for it above. At low usage most of its value is wasted.';
 }
 
 /** Calendar feed addresses on the dashboard's own host, or null when the address is unusable. */

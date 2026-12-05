@@ -436,7 +436,7 @@ describe('reset planner UI', () => {
       'Use one banked reset on Plus now? Codex resets only apply when a limit is more than 20% used; otherwise nothing is used.'
     );
     expect(resetUseConfirmation(planner.resets[3])).toBe(
-      'Use the Claude reset now? It refills the 5-hour and weekly limits. At low usage most of its value is wasted.'
+      'Use this Claude reset now? It clears only the limits listed for it above. At low usage most of its value is wasted.'
     );
   });
 
