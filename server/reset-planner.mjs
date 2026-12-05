@@ -1,5 +1,6 @@
-// Reset planner block from the quota helper. Every field is allowlisted; any malformed part makes
-// the whole block null, so the dashboard never shows a guessed plan.
+// Reset planner block from the quota helper. Every field is allowlisted. A malformed top-level field
+// or reset makes the whole block null, so the dashboard never shows a guessed plan; a malformed
+// event or news item is dropped on its own.
 
 export const RESET_TARGET = {
   codex: /^[a-f0-9]{20}$/,
@@ -21,6 +22,7 @@ export const RESET_RESULTS = [
   'nothing_to_reset',
   'no_credit',
   'already_used',
+  'already_redeemed',
   'not_limited',
   'cooldown',
   'ineligible',
@@ -101,12 +103,20 @@ function news(entry) {
   };
 }
 
+function bad(item) {
+  return item === invalid || Object.values(item).includes(invalid);
+}
+
 function list(value, maximum, parse) {
   if (!Array.isArray(value) || value.length > maximum) return invalid;
   const parsed = value.map(parse);
-  return parsed.some((item) => item === invalid || Object.values(item).includes(invalid))
-    ? invalid
-    : parsed;
+  return parsed.some(bad) ? invalid : parsed;
+}
+
+// Events and news are informational and partly come from third-party feeds.
+function tolerantList(value, maximum, parse) {
+  if (!Array.isArray(value)) return invalid;
+  return value.map(parse).filter((item) => !bad(item)).slice(0, maximum);
 }
 
 export function parseResetPlanner(output) {
@@ -128,8 +138,8 @@ export function parseResetPlanner(output) {
     calendarAvailable:
       typeof input.calendarAvailable === 'boolean' ? input.calendarAvailable : invalid,
     resets: list(input.resets, MAX_RESETS, resetEntry),
-    events: list(input.events, MAX_EVENTS, event),
-    news: list(input.news, MAX_NEWS, news),
+    events: tolerantList(input.events, MAX_EVENTS, event),
+    news: tolerantList(input.news, MAX_NEWS, news),
   };
   return Object.values(planner).includes(invalid) ? null : planner;
 }

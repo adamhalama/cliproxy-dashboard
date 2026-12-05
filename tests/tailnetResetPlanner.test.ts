@@ -54,7 +54,7 @@ describe('reset planner adapter', () => {
     expect(safeLink(parsed.news[0].url)).toBe('https://example.invalid/reset-news');
   });
 
-  test('any malformed part makes the whole block unreadable', () => {
+  test('a malformed top-level field or reset makes the whole block unreadable', () => {
     const reset = planner.resets[0];
     for (const value of [
       null,
@@ -68,13 +68,23 @@ describe('reset planner adapter', () => {
       { ...planner, resets: [{ ...reset, usedPercent: 101 }] },
       { ...planner, resets: [{ ...reset, worthUsing: 1 }] },
       { ...planner, resets: [{ ...reset, label: '' }] },
-      { ...planner, events: [{ ...planner.events[0], kind: 'deleted' }] },
-      { ...planner, events: Array(11).fill(planner.events[0]) },
-      { ...planner, news: Array(6).fill(planner.news[0]) },
       { ...planner, news: undefined },
     ])
       expect(parse(value)).toBeNull();
     expect(parseResetPlanner('not json')).toBeNull();
+  });
+
+  test('a malformed event or news item is dropped on its own', () => {
+    const parsed = parse({
+      ...planner,
+      events: [{ ...planner.events[0], kind: 'deleted' }, ...Array(11).fill(planner.events[0])],
+      news: [{ ...planner.news[0], title: '' }, ...Array(6).fill(planner.news[0])],
+    });
+    expect(parsed?.resets).toEqual(planner.resets);
+    expect(parsed?.events).toHaveLength(10);
+    expect(parsed?.events.every((entry) => entry.kind !== 'deleted')).toBe(true);
+    expect(parsed?.news).toHaveLength(5);
+    expect(parsed?.news.every((entry) => entry.title)).toBe(true);
   });
 
   test('older helpers omit the planner; an unreadable line is null', () => {
@@ -90,6 +100,10 @@ describe('reset planner adapter', () => {
       parseResetResult('noise\nreset result: {"result":"reset","message":"Done.","x":1}\n')
     ).toEqual({ result: 'reset', message: 'Done.' });
     expect(parseResetResult('reset result: {"result":"redeemed","message":"Done."}')).toBeNull();
+    expect(parseResetResult('reset result: {"result":"already_redeemed","message":"Used."}')).toEqual({
+      result: 'already_redeemed',
+      message: 'Used.',
+    });
     expect(parseResetResult('reset result: {"result":"cooldown"}')).toEqual({
       result: 'cooldown',
       message: null,

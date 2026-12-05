@@ -1368,7 +1368,8 @@ export function TailnetApp() {
       const result = await dashboardApi.applyReset(entry.provider, entry.useTarget);
       if (!alive.current) return;
       snapshotVersion.current += 1;
-      showNotice(result.message);
+      if (result.result === 'error') setResetError(result.message);
+      else showNotice(result.message);
       if (result.status) setStatus(result.status);
       else void refresh();
     } catch (error) {

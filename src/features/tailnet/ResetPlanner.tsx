@@ -43,7 +43,7 @@ export function ResetPlan({
           {badge}
         </span>
       )}
-      {usable && (
+      {(entry.state === 'waiting' || entry.state === 'due') && (
         <span>Used automatically from {localTime(entry.autoUseFrom)} if still unused</span>
       )}
       {entry.note && <span className={styles.note}>{entry.note}</span>}
