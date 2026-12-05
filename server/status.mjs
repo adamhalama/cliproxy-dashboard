@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { parseClaudeUsage } from './claude-usage.mjs';
 import { parseCodexUsage } from './codex-usage.mjs';
+import { parseResetPlanner } from './reset-planner.mjs';
 
 export function accountId(filename) {
   return createHash('sha256').update(filename).digest('hex').slice(0, 20);
@@ -27,6 +28,7 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
   let claudeUsageRefreshAvailable = false;
   let schedulerPlugin = null;
   let accountControl = null;
+  let resetPlanner;
   for (const line of output.split('\n')) {
     if (line.startsWith('cliproxy: ')) proxy = line.slice(10).trim();
     else if (line.startsWith('claude-quota-probe.timer: ')) claudeTimer = line.slice(25).trim();
@@ -56,7 +58,8 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
       } catch {
         accountControl = null;
       }
-    } else if (line.startsWith('claude usage: ')) claudeUsage = parseClaudeUsage(line.slice(14));
+    } else if (line.startsWith('reset planner: ')) resetPlanner = parseResetPlanner(line.slice(15));
+    else if (line.startsWith('claude usage: ')) claudeUsage = parseClaudeUsage(line.slice(14));
     else if (line.startsWith('codex scheduler plugin: ')) {
       // An unknown version is printed as prose; only a bare version proves what is running.
       const version =
@@ -237,6 +240,8 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
       claudeUsageRefreshAvailable,
       schedulerPlugin,
       accountControlAvailable: accountControl?.available === true,
+      // Older helpers omit the planner line; keep that distinct from an unreadable block (null).
+      ...(resetPlanner !== undefined ? { resetPlanner } : {}),
     },
     authFiles,
     pauseFiles,

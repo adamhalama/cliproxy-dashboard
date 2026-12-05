@@ -71,7 +71,7 @@ bash deploy/install-preview-service.sh 8324
 ```
 
 Open **http://t450-server.tail8f1c78.ts.net:8324/#quota** as the Tailscale owner.
-This preview controls the live accounts: pause/resume briefly restarts the proxy.
+This preview controls the live accounts: pause/resume briefly restarts the proxy, and **Use now** spends a real reset.
 It uses the same installed helper and leaves the main dashboard listener on 8318.
 To remove the preview:
 
@@ -83,7 +83,7 @@ systemctl --user daemon-reload
 
 ## Verification and rollback
 
-Adapter and HTTP-boundary regressions are in `tests/tailnetDashboard.test.ts`; the upstream tests remain available. Browser validation should cover quota filters, account search, read-only connection details, login dialogs, priority review/cancel, pause/resume availability, and mobile layout. Pause tests use a disposable helper stub; real account changes require an explicit click. Do not start OAuth flows or write priorities as a routine UI test.
+Adapter and HTTP-boundary regressions are in `tests/tailnetDashboard.test.ts` and `tests/tailnetResetPlanner.test.ts`; the upstream tests remain available. Browser validation should cover quota filters, account search, read-only connection details, login dialogs, priority review/cancel, pause/resume availability, and mobile layout. Pause tests use a disposable helper stub; real account changes require an explicit click. Do not start OAuth flows or write priorities as a routine UI test.
 
 ```sh
 python3 deploy/verify-api.py          # token-free model list and origin boundary
@@ -154,3 +154,34 @@ Viewing and refreshing never redeem a reset.
 This needs the matching Claude collector/helper upgrade in
 [easycliproxy-quota-setup](https://github.com/adamhalama/easycliproxy-quota-setup/blob/main/server/CLAUDE_USAGE.md).
 Older helpers keep working and show reset details as not reported.
+
+## Reset planner
+
+When the quota helper reports its reset planner, each Codex reset expiry group
+and each Claude grant shows when the server will use it automatically
+("Used automatically from … if still unused"), the planner's note, and a badge
+once it is used, expired, or failed. **Use now** uses one reset immediately
+after a confirmation. For Codex it spends the account's credit that expires
+first; Codex resets only apply when a limit is more than 20% used. The button is
+hidden in read-only previews and for resets the planner does not list.
+
+`POST /api/resets/use` takes `{provider: "codex"|"claude", target}`, where the
+target is the Codex account id or the Claude grant id. It follows the same
+token, origin, read-only, and one-action-at-a-time rules as the other actions,
+re-reads the planner, and refuses targets that are unknown, used, or expired.
+It runs `cliproxy-quota use-reset` and answers with the provider's result and
+message (HTTP 200) or 503 when the helper fails. A use can take up to a minute.
+
+The **Reset planner** section on the quota page links the calendar feed
+(**Subscribe in Calendar** as `webcal://`, or **Download .ics**), shows whether
+phone push is configured, and lists the latest planner events and reset news.
+`GET /resets.ics` serves `cliproxy-quota reset-calendar` as `text/calendar`,
+cached for 60 seconds, and answers 404 until a calendar exists. Calendar apps
+fetch it without the dashboard token; the hostname and Tailscale-owner checks
+still apply. All planner text is shown as plain text; news links open only when
+they use `https://`.
+
+Helpers without the `reset planner:` status line keep working: the new controls
+stay hidden and both routes answer 409. For browser checks without the real
+helper, `tests/fixtures/reset-planner-helper.sh` answers with synthetic data and
+never uses a reset; its header shows how to run it.

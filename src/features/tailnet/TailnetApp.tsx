@@ -8,6 +8,9 @@ import { checkLoginTarget } from './login';
 import { ClaudeUsage } from './ClaudeUsage';
 import { claudeResetFreshness, claudeResetGrantStatus, claudeResetsLeft } from './claudeResets';
 import { formatResetExpiry, resetExpiryCountdown, resetWeekday } from './resetExpiry';
+import { ResetPlan, ResetPlannerPanel } from './ResetPlanner';
+import type { ResetUseControl } from './ResetPlanner';
+import { codexPlannedReset, resetUseConfirmation } from './resetPlans';
 import {
   defaultSummaryKinds,
   moveProvider,
@@ -17,7 +20,15 @@ import {
 } from './preferences';
 import type { ProviderId, SummaryKind } from './preferences';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
-import type { Account, DashboardStatus, LoginResult, QuotaWindow, SchedulerPlugin } from './types';
+import type {
+  Account,
+  DashboardStatus,
+  LoginResult,
+  PlannedReset,
+  QuotaWindow,
+  ResetPlanner,
+  SchedulerPlugin,
+} from './types';
 import styles from './TailnetApp.module.scss';
 
 type Page = 'overview' | 'quota' | 'accounts' | 'routing' | 'connection';
@@ -322,11 +333,15 @@ export function ManualResetExpirations({
   now,
   countdown,
   onToggle,
+  planner,
+  control,
 }: {
   account: Account;
   now: number;
   countdown: boolean;
   onToggle: () => void;
+  planner?: ResetPlanner | null;
+  control?: ResetUseControl;
 }) {
   const credits = account.codexUsage?.manualResets;
   const expirations = new Map<number, number>();
@@ -340,23 +355,37 @@ export function ManualResetExpirations({
       {expirations.size ? (
         [...expirations]
           .sort(([a], [b]) => a - b)
-          .map(([expires, count]) => (
-            <button
-              key={expires}
-              type="button"
-              className={styles.resetExpiryToggle}
-              onClick={onToggle}
-              aria-pressed={countdown}
-              aria-description={`Show all reset expirations as ${countdown ? 'dates' : 'time remaining'}`}
-              title={`${formatResetExpiry(expires)} · Click to show all ${countdown ? 'dates' : 'countdowns'}`}
-            >
-              {count} x{' '}
-              <time dateTime={new Date(expires).toISOString()}>
-                {countdown ? resetExpiryCountdown(expires, now) : formatResetExpiry(expires)}
-              </time>
-              {!countdown && expires <= now ? ' (expired)' : null}
-            </button>
-          ))
+          .map(([expires, count]) => {
+            const toggle = (
+              <button
+                key={expires}
+                type="button"
+                className={styles.resetExpiryToggle}
+                onClick={onToggle}
+                aria-pressed={countdown}
+                aria-description={`Show all reset expirations as ${countdown ? 'dates' : 'time remaining'}`}
+                title={`${formatResetExpiry(expires)} · Click to show all ${countdown ? 'dates' : 'countdowns'}`}
+              >
+                {count} x{' '}
+                <time dateTime={new Date(expires).toISOString()}>
+                  {countdown ? resetExpiryCountdown(expires, now) : formatResetExpiry(expires)}
+                </time>
+                {!countdown && expires <= now ? ' (expired)' : null}
+              </button>
+            );
+            const plan = codexPlannedReset(planner, account.id, expires);
+            if (!plan) return toggle;
+            return (
+              <div key={expires} className={styles.resetExpiryGroup}>
+                {toggle}
+                <ResetPlan
+                  entry={plan}
+                  control={control}
+                  label={`the reset expiring ${formatResetExpiry(expires)} on ${account.alias}`}
+                />
+              </div>
+            );
+          })
       ) : (
         <span>Expiration not reported</span>
       )}
@@ -1232,6 +1261,8 @@ export function TailnetApp() {
     setNotice(message);
     setNoticeId((id) => id + 1);
   };
+  const [resetPending, setResetPending] = useState<string | null>(null);
+  const [resetError, setResetError] = useState('');
   const inFlight = useRef(false);
   const alive = useRef(true);
   const refresh = useCallback(async () => {
@@ -1327,6 +1358,33 @@ export function TailnetApp() {
   const toggleResetDay = (kind: QuotaWindow['kind']) => {
     setNow(Date.now());
     setResetDayShown((shown) => ({ ...shown, [kind]: !shown[kind] }));
+  };
+  async function applyReset(entry: PlannedReset) {
+    if (resetPending || !window.confirm(resetUseConfirmation(entry))) return;
+    setResetPending(`${entry.provider}:${entry.useTarget}`);
+    setResetError('');
+    snapshotVersion.current += 1;
+    try {
+      const result = await dashboardApi.applyReset(entry.provider, entry.useTarget);
+      if (!alive.current) return;
+      snapshotVersion.current += 1;
+      showNotice(result.message);
+      if (result.status) setStatus(result.status);
+      else void refresh();
+    } catch (error) {
+      if (alive.current)
+        setResetError(error instanceof Error ? error.message : 'Could not use the reset.');
+    } finally {
+      if (alive.current) {
+        setResetPending(null);
+        setNow(Date.now());
+      }
+    }
+  }
+  const resetControl: ResetUseControl = {
+    readOnly: status?.readOnly === true,
+    pending: resetPending,
+    onUse: (entry) => void applyReset(entry),
   };
   const pausePending = () => {
     snapshotVersion.current += 1;
@@ -1658,12 +1716,19 @@ export function TailnetApp() {
                           setNow(Date.now());
                           setResetExpiryCountdownShown((shown) => !shown);
                         }}
+                        planner={status?.resetPlanner}
+                        control={resetControl}
                       />
                     )}
                   </article>
                   {account.provider === 'claude' && expandedUsageDetails.includes(account.id) && (
                     <div id={`usage-details-${account.id}`}>
-                      <ClaudeUsage account={account} now={now} />
+                      <ClaudeUsage
+                        account={account}
+                        now={now}
+                        planner={status?.resetPlanner}
+                        control={resetControl}
+                      />
                     </div>
                   )}
                 </Fragment>
@@ -1901,6 +1966,15 @@ export function TailnetApp() {
                       </div>
                     </div>
                   )}
+                  {resetError && (
+                    <div className={styles.errorNotice} role="alert">
+                      <Icon name="alert" />
+                      <div>
+                        <strong>Could not use the reset</strong>
+                        <p>{resetError}</p>
+                      </div>
+                    </div>
+                  )}
                   {(codexVisible || claudeVisible) && usageError && (
                     <div className={styles.errorNotice} role="alert">
                       <Icon name="alert" />
@@ -1993,6 +2067,12 @@ export function TailnetApp() {
                     establish remaining usage. Claude usage is checked every five minutes, and
                     either provider can be checked on demand with Refresh.
                   </p>
+                  {page === 'quota' && status.resetPlanner !== undefined && (
+                    <ResetPlannerPanel
+                      planner={status.resetPlanner}
+                      dashboardUrl={status.dashboardUrl}
+                    />
+                  )}
                 </>
               )}
               {page === 'accounts' && (

@@ -7,7 +7,10 @@ import {
   claudeResetsLeft,
 } from './claudeResets';
 import { formatResetExpiry, resetExpiryCountdown } from './resetExpiry';
-import type { Account, ClaudeResetGrant, ClaudeUsageWindow } from './types';
+import { ResetPlan } from './ResetPlanner';
+import type { ResetUseControl } from './ResetPlanner';
+import { claudePlannedReset } from './resetPlans';
+import type { Account, ClaudeResetGrant, ClaudeUsageWindow, ResetPlanner } from './types';
 import styles from './ClaudeUsage.module.scss';
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -110,6 +113,8 @@ function ResetGrant({
   freshness,
   windows,
   now,
+  planner,
+  control,
 }: {
   grant: ClaudeResetGrant;
   index: number;
@@ -118,9 +123,12 @@ function ResetGrant({
   freshness: ReturnType<typeof claudeResetFreshness>;
   windows: ClaudeUsageWindow[];
   now: number;
+  planner?: ResetPlanner | null;
+  control?: ResetUseControl;
 }) {
   const status = claudeResetGrantStatus(grant, eligible, freshness, now, atLimit);
   const label = grant.label || `Limit reset ${index + 1}`;
+  const plan = claudePlannedReset(planner, grant.id);
   return (
     <li className={styles.grant}>
       <div className={styles.windowHeading}>
@@ -173,11 +181,19 @@ function ResetGrant({
           <span>Expiry not reported</span>
         )}
       </div>
+      {plan && <ResetPlan entry={plan} control={control} label={label} />}
     </li>
   );
 }
 
-function LimitResets({ account, now }: { account: Account; now: number }) {
+type PlanProps = { planner?: ResetPlanner | null; control?: ResetUseControl };
+
+function LimitResets({
+  account,
+  now,
+  planner,
+  control,
+}: { account: Account; now: number } & PlanProps) {
   const usage = account.claudeUsage!;
   const resets = usage.manualResets;
   const freshness = claudeResetFreshness(account, now);
@@ -207,6 +223,8 @@ function LimitResets({ account, now }: { account: Account; now: number }) {
                 freshness={freshness}
                 windows={usage.windows}
                 now={now}
+                planner={planner}
+                control={control}
               />
             ))}
           </ul>
@@ -220,12 +238,19 @@ function LimitResets({ account, now }: { account: Account; now: number }) {
             : 'The server collector does not report reset grants yet.'}
         </p>
       )}
-      <p className={styles.note}>Read-only. Viewing never uses a reset.</p>
+      <p className={styles.note}>
+        {planner ? 'Viewing never uses a reset.' : 'Read-only. Viewing never uses a reset.'}
+      </p>
     </div>
   );
 }
 
-export function ClaudeUsage({ account, now }: { account: Account; now: number }) {
+export function ClaudeUsage({
+  account,
+  now,
+  planner,
+  control,
+}: { account: Account; now: number } & PlanProps) {
   const usage = account.claudeUsage;
   const checked = dateLabel(usage?.checkedAt ?? null);
   const stale =
@@ -273,7 +298,7 @@ export function ClaudeUsage({ account, now }: { account: Account; now: number })
           ) : (
             <p className={styles.empty}>No usage windows reported.</p>
           )}
-          <LimitResets account={account} now={now} />
+          <LimitResets account={account} now={now} planner={planner} control={control} />
           <div className={styles.extra}>
             <div className={styles.extraHeading}>
               <h4>Extra usage</h4>
