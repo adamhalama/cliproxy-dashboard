@@ -96,8 +96,14 @@
   margin-bottom: 14px;
 }
 
+.calendar {
+  margin-bottom: 10px;
+}
+
 .links {
-  display: inline-flex;
+  display: flex;
+  align-items: center;
+  margin-bottom: 4px;
   flex-wrap: wrap;
   gap: 4px 14px;
 }

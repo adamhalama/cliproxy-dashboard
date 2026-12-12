@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
+import { copyToClipboard } from '@/utils/clipboard';
 import { formatResetExpiry } from './resetExpiry';
-import { calendarLinks, resetUsable, safeLink } from './resetPlans';
+import { calendarUrl, resetUsable, safeLink } from './resetPlans';
 import type { PlannedReset, ResetPlanner } from './types';
 import styles from './ResetPlanner.module.scss';
 
@@ -70,7 +72,13 @@ export function ResetPlannerPanel({
   planner: ResetPlanner | null;
   dashboardUrl: string;
 }) {
-  const links = calendarLinks(dashboardUrl);
+  const feed = calendarUrl(dashboardUrl);
+  const [copyStatus, setCopyStatus] = useState('');
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timer = window.setTimeout(() => setCopyStatus(''), 3000);
+    return () => clearTimeout(timer);
+  }, [copyStatus]);
   return (
     <section className={styles.panel} aria-labelledby="reset-planner-heading">
       <header className={styles.heading}>
@@ -81,17 +89,34 @@ export function ResetPlannerPanel({
         <p className={styles.warning}>The latest reset planner report was missing or unreadable.</p>
       ) : (
         <>
-          <div className={styles.facts}>
-            {planner.calendarAvailable && links ? (
-              <span className={styles.links}>
-                <a href={links.subscribe}>Subscribe in Calendar</a>
-                <a href={links.download} download="resets.ics">
+          {planner.calendarAvailable && feed ? (
+            <div className={styles.calendar}>
+              <div className={styles.links}>
+                <code>{feed}</code>
+                <button
+                  type="button"
+                  className={styles.useButton}
+                  onClick={async () =>
+                    setCopyStatus(
+                      (await copyToClipboard(feed)) ? 'Copied' : 'Select and copy the URL manually.'
+                    )
+                  }
+                >
+                  Copy URL
+                </button>
+                <a href={feed} download="resets.ics">
                   Download .ics
                 </a>
-              </span>
-            ) : (
-              <span>Calendar not available yet</span>
-            )}
+                <span role="status">{copyStatus}</span>
+              </div>
+              <p>
+                Paste in Calendar → File → New Calendar Subscription. Choose On My Mac and keep
+                Tailscale on.
+              </p>
+            </div>
+          ) : null}
+          <div className={styles.facts}>
+            {(!planner.calendarAvailable || !feed) && <span>Calendar not available yet</span>}
             <span>Phone push {planner.pushConfigured ? 'configured' : 'not configured'}</span>
             <span>Last-chance window {planner.lastChanceHours} h before expiry</span>
           </div>
