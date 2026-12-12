@@ -88,6 +88,52 @@ export type SchedulerPlugin = {
   reserveEnforced: boolean;
 };
 
+export type ResetPlanState = 'waiting' | 'due' | 'used' | 'expired' | 'failed';
+
+/** One banked reset as the server's reset planner sees it. All strings are untrusted text. */
+export type PlannedReset = {
+  provider: 'codex' | 'claude';
+  /** Codex account id or Claude grant id. */
+  useTarget: string;
+  label: string;
+  expiresAt: string;
+  autoUseFrom: string;
+  usedPercent: number | null;
+  worthUsing: boolean;
+  state: ResetPlanState;
+  note: string | null;
+};
+
+export type ResetPlannerEvent = {
+  at: string;
+  provider: 'codex' | 'claude';
+  kind: string;
+  message: string;
+};
+
+export type ResetNews = {
+  provider: 'codex' | 'claude';
+  publishedAt: string;
+  title: string;
+  url: string | null;
+};
+
+export type ResetPlanner = {
+  checkedAt: string;
+  lastChanceHours: number;
+  pushConfigured: boolean;
+  calendarAvailable: boolean;
+  resets: PlannedReset[];
+  events: ResetPlannerEvent[];
+  news: ResetNews[];
+};
+
+export type ResetUseResult = {
+  result: string;
+  message: string;
+  status?: DashboardStatus;
+};
+
 export type DashboardStatus = {
   fetchedAt: string;
   proxy: string;
@@ -101,6 +147,8 @@ export type DashboardStatus = {
   schedulerPlugin?: SchedulerPlugin | null;
   readOnly?: boolean;
   accountControlAvailable?: boolean;
+  /** Absent from older helpers; null when the planner block was unreadable. */
+  resetPlanner?: ResetPlanner | null;
   policy: {
     mode: string;
     description: string;

@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { parseStatus, parseLogin, verifyLoginStatus } from './status.mjs';
 import { proxyApi } from './api-bridge.mjs';
+import { RESET_TARGET, parseResetResult } from './reset-planner.mjs';
 
 const execute = promisify(execFile);
 const port = Number(process.env.DASHBOARD_PORT || 8318);
@@ -29,6 +30,7 @@ let snapshot;
 let pendingSnapshot;
 let mutationActive = false;
 let nextMutationAt = 0;
+let calendarCache = null;
 
 async function helper(...args) {
   try {
@@ -86,6 +88,29 @@ function dashboardStatus(data) {
 function respond(res, code, value) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(value));
+}
+
+function respondText(res, code, value, type = 'text/plain; charset=utf-8') {
+  res.writeHead(code, { 'Content-Type': type });
+  res.end(value);
+}
+
+// Calendar apps subscribe without the dashboard token; the host and owner checks still apply.
+async function resetCalendar(res) {
+  if (!calendarCache || Date.now() - calendarCache.at >= 60000) {
+    if ((await getStatus()).data.resetPlanner === undefined)
+      return respondText(res, 409, 'This server does not provide a reset calendar.\n');
+    let body;
+    try {
+      body = await helper('reset-calendar');
+    } catch {
+      return respondText(res, 404, 'No reset calendar is available yet.\n');
+    }
+    if (!body.startsWith('BEGIN:VCALENDAR'))
+      return respondText(res, 404, 'No reset calendar is available yet.\n');
+    calendarCache = { at: Date.now(), body };
+  }
+  return respondText(res, 200, calendarCache.body, 'text/calendar; charset=utf-8');
 }
 
 async function trustedPeer(address) {
@@ -155,6 +180,7 @@ export async function handler(req, res) {
   }
   if (req.method === 'GET') {
     try {
+      if (url.pathname === '/resets.ics') return await resetCalendar(res);
       if (url.pathname === '/api/session') return respond(res, 200, { token });
       if (url.pathname === '/api/health') return respond(res, 200, { status: 'ok' });
       if (url.pathname === '/api/status') {
@@ -323,6 +349,42 @@ export async function handler(req, res) {
       if (reserveChanged) await helper('set-reserve', filename, String(reserve));
       snapshot = null;
       return respond(res, 200, { message: 'Account settings saved. The proxy has restarted.' });
+    }
+    if (url.pathname === '/api/resets/use') {
+      if (
+        !['codex', 'claude'].includes(body.provider) ||
+        typeof body.target !== 'string' ||
+        !RESET_TARGET[body.provider].test(body.target)
+      )
+        return respond(res, 400, { error: 'Choose a valid Codex account or Claude reset.' });
+      // Re-read immediately before using: the planner may have used or lost this reset already.
+      const planner = (await getStatus(true)).data.resetPlanner;
+      if (!planner)
+        return respond(res, 409, { error: 'Using resets is unavailable on this server.' });
+      if (
+        !planner.resets.some(
+          (entry) =>
+            entry.provider === body.provider &&
+            entry.useTarget === body.target &&
+            !['used', 'expired'].includes(entry.state)
+        )
+      )
+        return respond(res, 409, {
+          error: 'This reset is no longer available. Refresh the dashboard.',
+        });
+      const outcome = parseResetResult(await helper('use-reset', body.provider, body.target));
+      if (!outcome)
+        return respond(res, 503, {
+          error: 'The server quota helper returned no reset result. Refresh before trying again.',
+        });
+      const message = outcome.message ?? `The provider answered: ${outcome.result}.`;
+      let refreshed;
+      try {
+        refreshed = dashboardStatus((await getStatus(true)).data);
+      } catch {
+        refreshed = undefined;
+      }
+      return respond(res, 200, { ...outcome, message, status: refreshed });
     }
     if (url.pathname === '/api/login/codex' || url.pathname === '/api/login/claude') {
       const output = await helper(url.pathname.endsWith('codex') ? 'codex-login' : 'claude-login');

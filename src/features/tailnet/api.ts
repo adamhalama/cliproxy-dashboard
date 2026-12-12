@@ -1,4 +1,4 @@
-import type { DashboardStatus, LoginResult } from './types';
+import type { DashboardStatus, LoginResult, ResetUseResult } from './types';
 
 let sessionToken: string | null = null;
 
@@ -38,6 +38,8 @@ export const dashboardApi = {
   ) => request<{ message: string }>('/api/accounts/priority', { id, ...settings }),
   setPaused: (id: string, paused: boolean) =>
     request<{ message: string; status?: DashboardStatus }>('/api/accounts/paused', { id, paused }),
+  applyReset: (provider: 'codex' | 'claude', target: string) =>
+    request<ResetUseResult>('/api/resets/use', { provider, target }),
   startLogin: (provider: 'codex' | 'claude') => request<LoginResult>(`/api/login/${provider}`, {}),
   loginStatus: () => request<LoginResult>('/api/login/status'),
   claudeCallback: (url: string) => request<LoginResult>('/api/login/callback', { url }),
