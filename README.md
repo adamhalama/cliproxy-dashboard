@@ -210,9 +210,17 @@ re-reads the planner, and refuses targets that are unknown, used, or expired.
 It runs `cliproxy-quota use-reset` and answers with the provider's result and
 message (HTTP 200) or 503 when the helper fails. A use can take up to a minute.
 
-The **Reset planner** section on the quota page links the calendar feed
-(**Subscribe in Calendar** as `webcal://`, or **Download .ics**), shows whether
-phone push is configured, and lists the latest planner events and reset news.
+The **Reset planner** on the quota page shows phone push status, recent events
+and reset news. Use **Download .ics** for a snapshot or **Copy URL** to subscribe
+to the live feed. Keep Tailscale on so Calendar can refresh it.
+
+- **Mac:** In Calendar, choose **File → New Calendar Subscription** and paste
+  the HTTP address from **Copy URL**. Set **Location** to **On My Mac** because
+  iCloud can't reach the tailnet.
+- **iPhone:** Open **Settings → Apps → Calendar → Calendar Accounts** (on iOS 17
+  and earlier, **Settings → Calendar → Accounts**). Choose **Add Account → Other →
+  Add Subscribed Calendar** and paste the copied address.
+
 `GET /resets.ics` serves `cliproxy-quota reset-calendar` as `text/calendar`,
 cached for 60 seconds, and answers 404 until a calendar exists. Calendar apps
 fetch it without the dashboard token; the hostname and Tailscale-owner checks

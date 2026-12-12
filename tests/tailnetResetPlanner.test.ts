@@ -20,7 +20,7 @@ import { ClaudeUsage } from '../src/features/tailnet/ClaudeUsage';
 import { ResetPlan, ResetPlannerPanel } from '../src/features/tailnet/ResetPlanner';
 import { ManualResetExpirations } from '../src/features/tailnet/TailnetApp';
 import {
-  calendarLinks,
+  calendarUrl,
   codexPlannedReset,
   resetUseConfirmation,
   safeLink,
@@ -447,9 +447,12 @@ describe('reset planner UI', () => {
         dashboardUrl: 'http://t450.example.invalid:8318',
       })
     );
-    expect(html).toContain('href="webcal://t450.example.invalid:8318/resets.ics"');
+    expect(html).not.toContain('webcal:');
+    expect(text(html)).toContain('http://t450.example.invalid:8318/resets.ics');
     expect(html).toContain('href="http://t450.example.invalid:8318/resets.ics"');
-    expect(text(html)).toContain('Subscribe in Calendar');
+    expect(text(html)).toContain('Copy URL');
+    expect(text(html)).toContain('New Calendar Subscription');
+    expect(html).toContain('download="resets.ics"');
     expect(text(html)).toContain('Phone push configured');
     expect(html).toContain('href="https://example.invalid/reset-news"');
     expect(html).not.toContain('javascript:');
@@ -475,10 +478,9 @@ describe('reset planner UI', () => {
   });
 
   test('calendar links follow the dashboard host', () => {
-    expect(calendarLinks('http://host.example.invalid:8324')).toEqual({
-      subscribe: 'webcal://host.example.invalid:8324/resets.ics',
-      download: 'http://host.example.invalid:8324/resets.ics',
-    });
-    expect(calendarLinks('not a url')).toBeNull();
+    expect(calendarUrl('http://host.example.invalid:8324/#quota')).toBe(
+      'http://host.example.invalid:8324/resets.ics'
+    );
+    expect(calendarUrl('not a url')).toBeNull();
   });
 });
