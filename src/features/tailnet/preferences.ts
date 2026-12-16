@@ -4,8 +4,12 @@ export type ProviderId = Account['provider'];
 export type SummaryKind = Extract<QuotaWindow['kind'], 'weekly' | 'five_hour'>;
 export type SummaryKinds = Record<ProviderId, SummaryKind>;
 
-export const defaultProviderOrder: ProviderId[] = ['codex', 'claude'];
-export const defaultSummaryKinds: SummaryKinds = { codex: 'weekly', claude: 'five_hour' };
+export const defaultProviderOrder: ProviderId[] = ['codex', 'claude', 'antigravity'];
+export const defaultSummaryKinds: SummaryKinds = {
+  codex: 'weekly',
+  claude: 'five_hour',
+  antigravity: 'five_hour',
+};
 
 /** Keeps every known provider exactly once, in the saved order, ignoring unknown entries. */
 export function normalizeProviderOrder(value: unknown): ProviderId[] {
@@ -40,7 +44,7 @@ export function normalizeSummaryKinds(value: unknown): SummaryKinds {
     saved[provider] === 'weekly' || saved[provider] === 'five_hour'
       ? saved[provider]
       : defaultSummaryKinds[provider];
-  return { codex: kind('codex'), claude: kind('claude') };
+  return { codex: kind('codex'), claude: kind('claude'), antigravity: kind('antigravity') };
 }
 
 export function normalizeIdList(value: unknown): string[] {

@@ -30,7 +30,7 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 
 export const dashboardApi = {
   status: () => request<DashboardStatus>('/api/status'),
-  refreshUsage: (provider: 'all' | 'codex' | 'claude') =>
+  refreshUsage: (provider: 'all' | 'codex' | 'claude' | 'antigravity') =>
     request<DashboardStatus & { refreshErrors: string[] }>('/api/quota/refresh', { provider }),
   saveAccount: (
     id: string,
@@ -40,7 +40,10 @@ export const dashboardApi = {
     request<{ message: string; status?: DashboardStatus }>('/api/accounts/paused', { id, paused }),
   applyReset: (provider: 'codex' | 'claude', target: string) =>
     request<ResetUseResult>('/api/resets/use', { provider, target }),
-  startLogin: (provider: 'codex' | 'claude') => request<LoginResult>(`/api/login/${provider}`, {}),
+  startLogin: (provider: 'codex' | 'claude' | 'antigravity') =>
+    request<LoginResult>(`/api/login/${provider}`, {}),
   loginStatus: () => request<LoginResult>('/api/login/status'),
   claudeCallback: (url: string) => request<LoginResult>('/api/login/callback', { url }),
+  antigravityCallback: (url: string) =>
+    request<LoginResult>('/api/login/callback', { provider: 'antigravity', url }),
 };

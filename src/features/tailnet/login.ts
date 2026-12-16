@@ -1,5 +1,11 @@
 import type { Account, LoginResult } from './types';
 
+const providerLabels: Record<Account['provider'], string> = {
+  codex: 'Codex',
+  claude: 'Claude',
+  antigravity: 'Gemini',
+};
+
 export function checkLoginTarget(
   result: LoginResult,
   provider: Account['provider'],
@@ -7,7 +13,7 @@ export function checkLoginTarget(
 ): LoginResult {
   if (result.provider && result.provider !== provider) {
     throw new Error(
-      `The last sign-in was for ${result.provider === 'codex' ? 'Codex' : 'Claude'}. Start a ${provider === 'codex' ? 'Codex' : 'Claude'} sign-in to reconnect this provider.`
+      `The last sign-in was for ${providerLabels[result.provider]}. Start a ${providerLabels[provider]} sign-in to reconnect this provider.`
     );
   }
   if (

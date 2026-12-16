@@ -31,10 +31,14 @@ const codex: Account = {
 
 describe('provider order preference', () => {
   test('keeps each provider once and ignores invalid saved values', () => {
-    expect(normalizeProviderOrder(null)).toEqual(['codex', 'claude']);
-    expect(normalizeProviderOrder(['claude'])).toEqual(['claude', 'codex']);
-    expect(normalizeProviderOrder(['claude', 'x', 'claude', 'codex'])).toEqual(['claude', 'codex']);
-    expect(normalizeProviderOrder('claude')).toEqual(['codex', 'claude']);
+    expect(normalizeProviderOrder(null)).toEqual(['codex', 'claude', 'antigravity']);
+    expect(normalizeProviderOrder(['claude'])).toEqual(['claude', 'codex', 'antigravity']);
+    expect(normalizeProviderOrder(['claude', 'x', 'claude', 'codex'])).toEqual([
+      'claude',
+      'codex',
+      'antigravity',
+    ]);
+    expect(normalizeProviderOrder('claude')).toEqual(['codex', 'claude', 'antigravity']);
   });
 
   test('moves a provider within the shown providers and stops at the ends', () => {
@@ -47,11 +51,16 @@ describe('provider order preference', () => {
 });
 
 describe('summary window preference', () => {
-  test('defaults to Codex weekly and Claude 5-hour, and rejects unknown kinds', () => {
-    expect(normalizeSummaryKinds(undefined)).toEqual({ codex: 'weekly', claude: 'five_hour' });
+  test('defaults to Codex weekly and Claude/Gemini 5-hour, and rejects unknown kinds', () => {
+    expect(normalizeSummaryKinds(undefined)).toEqual({
+      codex: 'weekly',
+      claude: 'five_hour',
+      antigravity: 'five_hour',
+    });
     expect(normalizeSummaryKinds({ codex: 'five_hour', claude: 'monthly' })).toEqual({
       codex: 'five_hour',
       claude: 'five_hour',
+      antigravity: 'five_hour',
     });
     expect(normalizeIdList(['a', 3, null, 'b'])).toEqual(['a', 'b']);
   });
