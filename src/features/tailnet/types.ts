@@ -52,9 +52,35 @@ export type ClaudeUsage = {
   manualResets?: ClaudeManualResets | null;
 };
 
+export type AntigravityUsageWindow = {
+  id: string;
+  kind: 'five_hour' | 'weekly' | null;
+  label: string;
+  usedPercent: number | null;
+  resetAt: string | null;
+  periodHours: number | null;
+};
+
+export type AntigravityUsageGroup = {
+  id: string;
+  label: string;
+  description: string | null;
+  windows: AntigravityUsageWindow[];
+};
+
+export type AntigravityUsage = {
+  checkedAt: string | null;
+  attemptedAt: string | null;
+  status: 'ok' | 'error';
+  plan: 'free' | 'pro' | 'ultra' | 'ultra-lite' | 'unknown' | null;
+  tierName: string | null;
+  error: string | null;
+  groups: AntigravityUsageGroup[];
+};
+
 export type Account = {
   id: string;
-  provider: 'codex' | 'claude';
+  provider: 'codex' | 'claude' | 'antigravity';
   alias: string;
   maskedIdentity: string;
   plan: string;
@@ -68,6 +94,7 @@ export type Account = {
   windows: QuotaWindow[];
   lastCheckedAt: string | null;
   claudeUsage?: ClaudeUsage;
+  antigravityUsage?: AntigravityUsage;
   quotaSource?: 'scheduler-baseline' | 'provider';
   codexUsage?: {
     checkedAt: string | null;
@@ -138,12 +165,14 @@ export type DashboardStatus = {
   fetchedAt: string;
   proxy: string;
   claudeTimer: string;
+  antigravityTimer?: string;
   accounts: Account[];
   gatewayUrl: string;
   dashboardUrl: string;
   source: string;
   codexUsageRefreshAvailable?: boolean;
   claudeUsageRefreshAvailable?: boolean;
+  antigravityUsageRefreshAvailable?: boolean;
   schedulerPlugin?: SchedulerPlugin | null;
   readOnly?: boolean;
   accountControlAvailable?: boolean;
@@ -158,7 +187,7 @@ export type DashboardStatus = {
 
 export type LoginResult = {
   state: string;
-  provider?: 'codex' | 'claude';
+  provider?: 'codex' | 'claude' | 'antigravity';
   accountId?: string;
   accountAlias?: string;
   verification?: 'pending' | 'auth-blocked' | 'scheduler-observed';

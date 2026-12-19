@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { parseAntigravityUsage } from './antigravity-usage.mjs';
 import { parseClaudeUsage } from './claude-usage.mjs';
 import { parseCodexUsage } from './codex-usage.mjs';
 import { parseResetPlanner } from './reset-planner.mjs';
@@ -22,16 +23,21 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
   let account = null;
   let proxy = 'unknown';
   let claudeTimer = 'unknown';
+  let antigravityTimer;
   let claudeUsage;
   let codexUsage = [];
+  let antigravityUsage = [];
   let codexUsageRefreshAvailable = false;
   let claudeUsageRefreshAvailable = false;
+  let antigravityUsageRefreshAvailable = false;
   let schedulerPlugin = null;
   let accountControl = null;
   let resetPlanner;
   for (const line of output.split('\n')) {
     if (line.startsWith('cliproxy: ')) proxy = line.slice(10).trim();
     else if (line.startsWith('claude-quota-probe.timer: ')) claudeTimer = line.slice(25).trim();
+    else if (line.startsWith('antigravity-quota-usage.timer: '))
+      antigravityTimer = line.slice(31).trim();
     else if (line.startsWith('account control: ')) {
       accountControl = null;
       try {
@@ -43,9 +49,12 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
           control.accounts.every((entry) => {
             if (
               !entry ||
-              !['codex', 'claude'].includes(entry.provider) ||
+              !['codex', 'claude', 'antigravity'].includes(entry.provider) ||
               typeof entry.id !== 'string' ||
-              !new RegExp(`^${entry.provider}-[A-Za-z0-9._@+-]+\\.json$`).test(entry.id) ||
+              !(
+                new RegExp(`^${entry.provider}-[A-Za-z0-9._@+-]+\\.json$`).test(entry.id) ||
+                (entry.provider === 'antigravity' && entry.id === 'antigravity.json')
+              ) ||
               typeof entry.paused !== 'boolean' ||
               seen.has(entry.id)
             )
@@ -70,8 +79,39 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
       schedulerPlugin = { version, reserveEnforced: /-local-reserve\b/.test(version ?? '') };
     } else if (line === 'codex usage collector: available') codexUsageRefreshAvailable = true;
     else if (line === 'claude usage collector: available') claudeUsageRefreshAvailable = true;
+    else if (line === 'antigravity usage collector: available')
+      antigravityUsageRefreshAvailable = true;
     else if (line.startsWith('codex usage: ')) codexUsage = parseCodexUsage(line.slice(13));
-    else if (/^codex-[A-Za-z0-9._@+-]+\.json$/.test(line)) {
+    else if (line.startsWith('antigravity usage: '))
+      antigravityUsage = parseAntigravityUsage(line.slice(19));
+    else if (/^antigravity(?:-[A-Za-z0-9._@+-]+)?\.json$/.test(line)) {
+      account = null;
+      const identity =
+        line === 'antigravity.json'
+          ? 'Server Gemini account'
+          : line
+              .replace(/^antigravity-/, '')
+              .replace(/\.json$/, '')
+              .replace(
+                /([A-Za-z0-9._+-])[A-Za-z0-9._+-]*@([A-Za-z0-9])[A-Za-z0-9.-]*/g,
+                '$1•••@$2•••'
+              );
+      const entry = {
+        id: accountId(line),
+        provider: 'antigravity',
+        alias: 'Gemini subscription',
+        maskedIdentity: identity,
+        plan: 'Gemini',
+        priority: 0,
+        inRoster: true,
+        blocked: false,
+        windows: [],
+        lastCheckedAt: null,
+        quotaSource: 'provider',
+      };
+      accounts.push(entry);
+      authFiles.set(entry.id, line);
+    } else if (/^codex-[A-Za-z0-9._@+-]+\.json$/.test(line)) {
       const plan = line.includes('prolite')
         ? 'Business Pro Lite'
         : line.endsWith('-team.json')
@@ -182,6 +222,28 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
     // scheduler baselines or carry a prior window's percentage into a new one.
     account.windows = windows.map((window) => ({ ...window, state: stale ? 'stale' : 'active' }));
   }
+  for (const entry of antigravityUsage) {
+    const account = accounts.find(
+      (item) => item.provider === 'antigravity' && item.id === entry.id
+    );
+    if (!account) continue;
+    const { id, windows, ...observation } = entry;
+    account.antigravityUsage = observation;
+    if (entry.tierName) account.plan = entry.tierName;
+    else if (entry.plan && entry.plan !== 'unknown')
+      account.plan = `Gemini ${entry.plan.toUpperCase()}`;
+    if (entry.status === 'error' && entry.error === 'http-401') account.blocked = true;
+    if (!entry.checkedAt) continue;
+    account.quotaSource = 'provider';
+    account.lastCheckedAt = entry.checkedAt;
+    const stale =
+      entry.status === 'error' ||
+      Date.parse(fetchedAt) - Date.parse(entry.checkedAt) > 10 * 60 * 1000;
+    account.windows = windows.map((window) => ({
+      ...window,
+      state: account.blocked ? 'error' : stale ? 'stale' : 'active',
+    }));
+  }
   const claude = accounts.find((entry) => entry.provider === 'claude');
   if (claude && claudeUsage) {
     claude.claudeUsage = claudeUsage;
@@ -210,14 +272,20 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
         (item) => item.id === 'claude-subscription' && !pauseFiles.has(item.id)
       );
     if (!target) {
+      const label =
+        entry.provider === 'codex'
+          ? 'Codex'
+          : entry.provider === 'antigravity'
+            ? 'Gemini'
+            : 'Claude';
       target = {
         id: accountId(entry.id),
         provider: entry.provider,
-        alias: `${entry.provider === 'codex' ? 'Codex' : 'Claude'} account`,
+        alias: `${label} account`,
         maskedIdentity: 'Server account',
-        plan: entry.provider === 'codex' ? 'Codex' : 'Claude',
+        plan: label,
         priority: 0,
-        inRoster: false,
+        inRoster: entry.provider !== 'codex',
         blocked: false,
         windows: [],
         lastCheckedAt: null,
@@ -235,9 +303,11 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
       fetchedAt,
       proxy,
       claudeTimer,
+      ...(antigravityTimer !== undefined ? { antigravityTimer } : {}),
       accounts,
       codexUsageRefreshAvailable,
       claudeUsageRefreshAvailable,
+      antigravityUsageRefreshAvailable,
       schedulerPlugin,
       accountControlAvailable: accountControl?.available === true,
       // Older helpers omit the planner line; keep that distinct from an unreadable block (null).
@@ -252,30 +322,39 @@ export function parseLogin(output) {
   const code = output.match(/device code:\s*(\S+)/i)?.[1];
   const deviceUrl = output.match(/device URL:\s*(https:\/\/\S+)/i)?.[1];
   const claudeUrl = output.match(/^https:\/\/claude\.ai\/oauth\/authorize\S*$/m)?.[0];
+  const antigravityUrl = output.match(/^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\S*$/m)?.[0];
+  const savedAt = output.match(/^credential saved at: (\S+)$/m)?.[1];
   const saved = [
-    ...output.matchAll(/^saved credential: ((codex|claude)-[A-Za-z0-9._@+-]+\.json)$/gm),
+    ...output.matchAll(
+      /^saved credential: ((codex|claude|antigravity)(?:-[A-Za-z0-9._@+-]+)?\.json)$/gm
+    ),
   ];
   const savedFile = saved.length === 1 ? saved[0][1] : null;
   const provider = savedFile
     ? saved[0][2]
     : claudeUrl
       ? 'claude'
-      : code || deviceUrl
-        ? 'codex'
-        : null;
+      : antigravityUrl
+        ? 'antigravity'
+        : code || deviceUrl
+          ? 'codex'
+          : null;
   const state = output.includes('state: succeeded')
     ? 'succeeded'
     : output.includes('state: failed')
       ? 'failed'
-      : output.includes('state: waiting') || code || claudeUrl
+      : output.includes('state: waiting') || code || claudeUrl || antigravityUrl
         ? 'waiting'
         : 'unknown';
   return {
     state,
     ...(provider ? { provider } : {}),
     ...(savedFile ? { accountId: accountId(savedFile) } : {}),
+    ...(provider === 'antigravity' && savedAt ? { savedAt } : {}),
     ...(code ? { code } : {}),
-    ...(deviceUrl || claudeUrl ? { url: deviceUrl || claudeUrl } : {}),
+    ...(deviceUrl || claudeUrl || antigravityUrl
+      ? { url: deviceUrl || claudeUrl || antigravityUrl }
+      : {}),
     message:
       state === 'succeeded'
         ? 'Account saved on the server. Refresh accounts to see it.'
@@ -295,8 +374,14 @@ export function verifySavedLogin(login, accounts) {
       ? accounts.find((entry) => entry.id === 'claude-subscription')
       : undefined);
   const name = account?.alias || 'the account';
+  const gemini = account?.antigravityUsage;
+  const pendingGemini =
+    login.provider === 'antigravity' &&
+    (gemini?.status !== 'ok' ||
+      !(Date.parse(gemini.attemptedAt) > Date.parse(login.savedAt)) ||
+      !account.windows.some((window) => window.state === 'active'));
   const verification =
-    !account || !account.inRoster || !account.windows.length
+    !account || !account.inRoster || !account.windows.length || pendingGemini
       ? 'pending'
       : account.blocked
         ? 'auth-blocked'

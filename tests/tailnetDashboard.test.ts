@@ -297,4 +297,96 @@ describe('tailnet HTTP boundary', () => {
     const result = await response.json();
     expect(result.error).toBe('Cross-origin API requests are blocked.');
   });
+
+  test('blocks cross-origin Gemini /v1beta API calls before reaching the proxy', async () => {
+    const response = await fetch(`${base}/v1beta/models`, {
+      method: 'GET',
+      headers: {
+        Host: 'localhost:8318',
+        Origin: 'http://attacker.invalid',
+      },
+    });
+    expect(response.status).toBe(403);
+    const result = await response.json();
+    expect(result.error).toBe('Cross-origin API requests are blocked.');
+  });
+
+  test('rejects an Antigravity callback aimed outside port 51121', async () => {
+    const isolated = await import('../server/dashboard.mjs?antigravity-callback-test');
+    const isolatedServer = http.createServer(isolated.handler);
+    await new Promise<void>((resolve) => isolatedServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = isolatedServer.address();
+      if (!address || typeof address === 'string') throw new Error('Missing test listener');
+      const headers = { Host: 'localhost:8318', 'Content-Type': 'application/json' };
+      const { token } = await fetch(`http://127.0.0.1:${address.port}/api/session`, {
+        headers,
+      }).then((response) => response.json());
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/login/callback`, {
+        method: 'POST',
+        headers: { ...headers, 'X-Dashboard-Token': token },
+        body: JSON.stringify({
+          provider: 'antigravity',
+          url: 'http://localhost:54545/callback?code=wrong-port',
+        }),
+      });
+      expect(response.status).toBe(400);
+    } finally {
+      isolatedServer.close();
+    }
+  });
+});
+
+describe('antigravity (gemini) status and login parsing', () => {
+  test('parses Antigravity account, masked email, quota pools, and pause control', () => {
+    const file = 'antigravity-alice@example.invalid.json';
+    const agFixture = `${fixture}${file}
+antigravity-quota-usage.timer: active
+antigravity usage collector: available
+antigravity usage: {"accounts":[{"id":"${parseStatus(`${fixture}${file}\n`).data.accounts.find((a: { provider: string }) => a.provider === 'antigravity')!.id}","checkedAt":"2026-10-10T14:38:00Z","attemptedAt":"2026-10-10T14:38:00Z","status":"ok","error":null,"plan":"pro","tierName":"Google AI Pro","windows":[{"kind":"five_hour","usedPercent":12.5,"resetAt":"2026-10-10T19:00:00Z"},{"kind":"weekly","usedPercent":4,"resetAt":"2026-10-17T14:00:00Z"}],"groups":[{"id":"gemini-models","label":"Gemini Models","description":null,"windows":[{"id":"gemini-5h","kind":"five_hour","label":"Five Hour","usedPercent":12.5,"resetAt":"2026-10-10T19:00:00Z","periodHours":5}]},{"id":"claude-and-gpt-models","label":"Claude and GPT models","description":null,"windows":[{"id":"3p-weekly","kind":"weekly","label":"Weekly","usedPercent":0,"resetAt":null,"periodHours":168}]}]}]}
+account control: {"available":true,"accounts":[{"id":"${file}","provider":"antigravity","paused":true}]}
+`;
+    const { data, pauseFiles } = parseStatus(agFixture, '2026-10-10T14:40:00Z');
+    expect(data.antigravityTimer).toBe('active');
+    expect(data.antigravityUsageRefreshAvailable).toBe(true);
+    const ag = data.accounts.find(
+      (account: { provider: string }) => account.provider === 'antigravity'
+    );
+    expect(ag).toBeDefined();
+    expect(ag.plan).toBe('Google AI Pro');
+    expect(ag.paused).toBe(true);
+    expect(ag.pauseAvailable).toBe(true);
+    expect(pauseFiles.get(ag.id)).toBe(file);
+    expect(ag.windows).toHaveLength(2);
+    expect(ag.windows[0].usedPercent).toBe(12.5);
+    const saved = parseLogin(
+      `credential saved at: 2026-10-10T14:37:00Z\nstate: succeeded\nsaved credential: ${file}\n`
+    );
+    const verify = () => verifySavedLogin(saved, [{ ...ag, paused: false }]).verification;
+    expect(verify()).toBe('scheduler-observed');
+    ag.antigravityUsage.status = 'error';
+    expect(verify()).toBe('pending');
+    ag.antigravityUsage.status = 'ok';
+    saved.savedAt = '2026-10-10T14:39:00Z';
+    expect(verify()).toBe('pending');
+    expect(ag.antigravityUsage.groups).toHaveLength(2);
+    expect(JSON.stringify(data)).not.toContain('alice@example.invalid');
+  });
+
+  test('parses Antigravity Google OAuth URL and saved credential', () => {
+    const waiting = parseLogin(
+      'Open this URL:\nhttps://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=abc\n'
+    );
+    expect(waiting.state).toBe('waiting');
+    expect(waiting.provider).toBe('antigravity');
+    expect(waiting.url).toContain('accounts.google.com');
+
+    const saved = parseLogin(
+      'state: succeeded\nsaved credential: antigravity-alice@example.invalid.json\n'
+    );
+    expect(saved.state).toBe('succeeded');
+    expect(saved.provider).toBe('antigravity');
+    expect(saved.accountId).toBeDefined();
+    expect(JSON.stringify(saved)).not.toContain('alice@example.invalid');
+  });
 });

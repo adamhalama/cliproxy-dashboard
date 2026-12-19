@@ -75,7 +75,7 @@ function dashboardStatus(data) {
     gatewayUrl: `http://${tailnetHost}:${port}`,
     dashboardUrl: `http://${tailnetHost}:${port}`,
     source:
-      'Codex and Claude usage come from provider quota checks when available; scheduler activation baselines are not usage readings. Claude is also checked every five minutes. Refresh snapshot reads saved observations, not provider APIs.',
+      'Codex, Claude, and Gemini (Antigravity) usage come from provider quota checks when available; scheduler activation baselines are not usage readings. All providers are checked every five minutes. Refresh snapshot reads saved observations, not provider APIs.',
     policy: {
       mode: 'Fill first',
       description:
@@ -169,7 +169,7 @@ export async function handler(req, res) {
   if (!(await trustedPeer(req.socket.remoteAddress)))
     return respond(res, 403, { error: 'Connect using the dashboard owner’s Tailscale account.' });
   const url = new URL(req.url, `http://${req.headers.host}`);
-  if (url.pathname.startsWith('/v1/')) {
+  if (url.pathname.startsWith('/v1/') || url.pathname.startsWith('/v1beta/')) {
     if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) {
       return respond(res, 403, { error: 'Cross-origin API requests are blocked.' });
     }
@@ -230,17 +230,18 @@ export async function handler(req, res) {
   nextMutationAt = Date.now() + 3000;
   try {
     if (url.pathname === '/api/quota/refresh') {
-      if (!['all', 'codex', 'claude'].includes(body.provider))
-        return respond(res, 400, { error: 'Choose all, Codex, or Claude usage.' });
+      if (!['all', 'codex', 'claude', 'antigravity'].includes(body.provider))
+        return respond(res, 400, { error: 'Choose all, Codex, Claude, or Gemini usage.' });
       const { data } = await getStatus();
-      const providers = ['codex', 'claude'].filter(
+      const providers = ['codex', 'claude', 'antigravity'].filter(
         (provider) =>
           (body.provider === 'all' || body.provider === provider) &&
           data.accounts.some((account) => account.provider === provider)
       );
       const refreshErrors = [];
       for (const provider of providers) {
-        const name = provider === 'codex' ? 'Codex' : 'Claude';
+        const name =
+          provider === 'codex' ? 'Codex' : provider === 'antigravity' ? 'Gemini' : 'Claude';
         if (!data[`${provider}UsageRefreshAvailable`]) {
           refreshErrors.push(`${name} usage collector is unavailable.`);
           continue;
@@ -261,6 +262,17 @@ export async function handler(req, res) {
       )
         refreshErrors.push(
           'Some Codex accounts could not be refreshed. Saved observations are shown.'
+        );
+      if (
+        providers.includes('antigravity') &&
+        updated.accounts.some(
+          (account) =>
+            account.provider === 'antigravity' && account.antigravityUsage?.status === 'error'
+        ) &&
+        !refreshErrors.some((error) => error.startsWith('Gemini'))
+      )
+        refreshErrors.push(
+          'Some Gemini accounts could not be refreshed. Saved observations are shown.'
         );
       return respond(res, 200, { ...dashboardStatus(updated), refreshErrors });
     }
@@ -386,23 +398,40 @@ export async function handler(req, res) {
       }
       return respond(res, 200, { ...outcome, message, status: refreshed });
     }
-    if (url.pathname === '/api/login/codex' || url.pathname === '/api/login/claude') {
-      const output = await helper(url.pathname.endsWith('codex') ? 'codex-login' : 'claude-login');
+    if (
+      url.pathname === '/api/login/codex' ||
+      url.pathname === '/api/login/claude' ||
+      url.pathname === '/api/login/antigravity'
+    ) {
+      const cmd = url.pathname.endsWith('codex')
+        ? 'codex-login'
+        : url.pathname.endsWith('antigravity')
+          ? 'antigravity-login'
+          : 'claude-login';
+      const output = await helper(cmd);
       return respond(res, 200, parseLogin(output));
     }
     if (url.pathname === '/api/login/callback') {
-      if (
-        typeof body.url !== 'string' ||
-        !/^http:\/\/(localhost|127\.0\.0\.1):54545\/callback\?[A-Za-z0-9._~%&=+-]{1,4096}$/.test(
-          body.url
-        )
-      ) {
+      const loginProvider = body.provider === 'antigravity' ? 'antigravity' : 'claude';
+      const validUrl =
+        loginProvider === 'antigravity'
+          ? typeof body.url === 'string' &&
+            /^http:\/\/(localhost|127\.0\.0\.1):51121\/oauth-callback\?[A-Za-z0-9._~%&=+:/-]{1,4096}$/.test(
+              body.url
+            )
+          : typeof body.url === 'string' &&
+            /^http:\/\/(localhost|127\.0\.0\.1):54545\/callback\?[A-Za-z0-9._~%&=+-]{1,4096}$/.test(
+              body.url
+            );
+      if (!validUrl) {
         return respond(res, 400, {
           error:
-            'Paste the full localhost:54545/callback URL from your browser after approving Claude sign-in.',
+            loginProvider === 'antigravity'
+              ? 'Paste the full localhost:51121/oauth-callback URL from your browser after approving Google sign-in.'
+              : 'Paste the full localhost:54545/callback URL from your browser after approving Claude sign-in.',
         });
       }
-      const login = parseLogin(await helper('claude-login-callback', body.url));
+      const login = parseLogin(await helper(`${loginProvider}-login-callback`, body.url));
       const result = await verifyLoginStatus(
         login,
         async () => (await getStatus(true)).data.accounts

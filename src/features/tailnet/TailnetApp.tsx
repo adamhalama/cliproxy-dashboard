@@ -2,8 +2,10 @@ import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react
 import type { FormEvent, ReactNode } from 'react';
 import codexIcon from '@/assets/icons/codex.svg';
 import claudeIcon from '@/assets/icons/claude.svg';
+import antigravityIcon from '@/assets/icons/antigravity.svg';
 import { copyToClipboard } from '@/utils/clipboard';
 import { dashboardApi } from './api';
+import { AntigravityUsage } from './AntigravityUsage';
 import { checkLoginTarget } from './login';
 import { ClaudeUsage } from './ClaudeUsage';
 import { claudeResetFreshness, claudeResetGrantStatus, claudeResetsLeft } from './claudeResets';
@@ -76,7 +78,11 @@ const pages: Record<Page, { label: string; icon: IconName }> = {
     icon: 'server',
   },
 };
-const providerNames = { codex: 'Codex', claude: 'Claude' };
+const providerNames: Record<Account['provider'], string> = {
+  codex: 'Codex',
+  claude: 'Claude',
+  antigravity: 'Gemini',
+};
 const resetCounts = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 
 function Icon({ name, className }: { name: IconName; className?: string }) {
@@ -177,13 +183,9 @@ function Icon({ name, className }: { name: IconName; className?: string }) {
 }
 
 function ProviderIcon({ provider }: { provider: Account['provider'] }) {
-  return (
-    <img
-      className={styles.providerIcon}
-      src={provider === 'codex' ? codexIcon : claudeIcon}
-      alt=""
-    />
-  );
+  const src =
+    provider === 'codex' ? codexIcon : provider === 'antigravity' ? antigravityIcon : claudeIcon;
+  return <img className={styles.providerIcon} src={src} alt="" />;
 }
 
 function readPage(): Page {
@@ -1034,7 +1036,9 @@ function LoginModal({
         await (type === 'start'
           ? dashboardApi.startLogin(provider)
           : type === 'callback'
-            ? dashboardApi.claudeCallback(callback.trim())
+            ? provider === 'antigravity'
+              ? dashboardApi.antigravityCallback(callback.trim())
+              : dashboardApi.claudeCallback(callback.trim())
             : dashboardApi.loginStatus()),
         provider,
         expectedAccount
@@ -1058,7 +1062,9 @@ function LoginModal({
             ? `Reconnect ${expectedAccount.alias}. Choose the intended account (${expectedAccount.maskedIdentity}) on the provider’s sign-in page. A different account will not reconnect this subscription.`
             : provider === 'codex'
               ? 'Sign in with your ChatGPT account to add or reconnect a Codex subscription on Lenovo.'
-              : 'Reconnect Claude on Lenovo using the provider’s browser sign-in.'}
+              : provider === 'antigravity'
+                ? 'Sign in with your Google account to add or reconnect a Gemini (Antigravity) subscription on Lenovo.'
+                : 'Reconnect Claude on Lenovo using the provider’s browser sign-in.'}
         </p>
         {!result && (
           <div className={styles.actionRow}>
@@ -1111,7 +1117,7 @@ function LoginModal({
                 <span>Enter this code on the provider’s page.</span>
               </div>
             )}
-            {!complete && provider === 'claude' && (
+            {!complete && (provider === 'claude' || provider === 'antigravity') && (
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -1138,7 +1144,9 @@ function LoginModal({
                   className={styles.button}
                   disabled={pending || !callback.trim()}
                 >
-                  {pending ? 'Completing sign-in…' : 'Complete Claude sign-in'}
+                  {pending
+                    ? 'Completing sign-in…'
+                    : `Complete ${providerNames[provider]} sign-in`}
                 </button>
               </form>
             )}
@@ -1411,9 +1419,14 @@ export function TailnetApp() {
   );
   const blocked = accounts.filter((account) => account.blocked && !account.paused);
   const codexVisible =
-    provider !== 'claude' && accounts.some((account) => account.provider === 'codex');
+    (provider === 'all' || provider === 'codex') &&
+    accounts.some((account) => account.provider === 'codex');
   const claudeVisible =
-    provider !== 'codex' && accounts.some((account) => account.provider === 'claude');
+    (provider === 'all' || provider === 'claude') &&
+    accounts.some((account) => account.provider === 'claude');
+  const antigravityVisible =
+    (provider === 'all' || provider === 'antigravity') &&
+    accounts.some((account) => account.provider === 'antigravity');
   const codexBaseline = accounts.some(
     (account) => account.provider === 'codex' && account.quotaSource !== 'provider'
   );
@@ -1500,7 +1513,8 @@ export function TailnetApp() {
     usagePage &&
     !!status &&
     ((codexVisible && status.codexUsageRefreshAvailable) ||
-      (claudeVisible && status.claudeUsageRefreshAvailable));
+      (claudeVisible && status.claudeUsageRefreshAvailable) ||
+      (antigravityVisible && status.antigravityUsageRefreshAvailable));
   const refreshControls = (
     <div className={styles.refreshControls}>
       <span className={styles.snapshotLine} title="Saved server snapshot, read every 30 seconds">
@@ -1515,7 +1529,7 @@ export function TailnetApp() {
         onClick={() => void (usageRefreshable ? refreshUsage() : refresh())}
         title={
           usageRefreshable
-            ? `Read the server snapshot and check ${provider === 'all' ? 'Codex and Claude' : providerNames[provider]} provider limits`
+            ? `Read the server snapshot and check ${provider === 'all' ? 'all connected' : providerNames[provider]} provider limits`
             : 'Read the server snapshot again'
         }
       >
@@ -1630,11 +1644,19 @@ export function TailnetApp() {
                             ` ${age(account.codexUsage.attemptedAt, now).toLowerCase()}`}
                         </div>
                       )}
+                      {account.provider === 'antigravity' &&
+                        account.antigravityUsage?.status === 'error' && (
+                          <div className={styles.usageCheckError}>
+                            Provider usage check failed
+                            {account.antigravityUsage.attemptedAt &&
+                              ` ${age(account.antigravityUsage.attemptedAt, now).toLowerCase()}`}
+                          </div>
+                        )}
                       {account.provider === 'codex' && <ManualResets account={account} now={now} />}
                       {account.provider === 'claude' && (
                         <ClaudeLimitResets account={account} now={now} />
                       )}
-                      {account.provider === 'claude' && (
+                      {(account.provider === 'claude' || account.provider === 'antigravity') && (
                         <button
                           type="button"
                           className={styles.detailsToggle}
@@ -1651,8 +1673,12 @@ export function TailnetApp() {
                             }
                           />
                           {expandedUsageDetails.includes(account.id)
-                            ? 'Hide usage details'
-                            : 'Show usage details'}
+                            ? account.provider === 'antigravity'
+                              ? 'Hide quota pools'
+                              : 'Hide usage details'
+                            : account.provider === 'antigravity'
+                              ? 'Show quota pools'
+                              : 'Show usage details'}
                         </button>
                       )}
                     </div>
@@ -1687,7 +1713,7 @@ export function TailnetApp() {
                       <small>
                         {account.paused
                           ? 'Out of rotation'
-                          : account.provider === 'claude'
+                          : account.provider !== 'codex'
                             ? 'Not applicable'
                             : account.inRoster
                               ? 'In rotation'
@@ -1732,6 +1758,12 @@ export function TailnetApp() {
                       />
                     </div>
                   )}
+                  {account.provider === 'antigravity' &&
+                    expandedUsageDetails.includes(account.id) && (
+                      <div id={`usage-details-${account.id}`}>
+                        <AntigravityUsage account={account} now={now} />
+                      </div>
+                    )}
                 </Fragment>
               ))}
             </section>
@@ -1976,7 +2008,7 @@ export function TailnetApp() {
                       </div>
                     </div>
                   )}
-                  {(codexVisible || claudeVisible) && usageError && (
+                  {(codexVisible || claudeVisible || antigravityVisible) && usageError && (
                     <div className={styles.errorNotice} role="alert">
                       <Icon name="alert" />
                       <div>
@@ -2064,9 +2096,10 @@ export function TailnetApp() {
                   )}
                   <p className={styles.ledgerNote}>
                     <Icon name="shield" />
-                    Codex percentages use reported provider limits; reset schedules alone do not
-                    establish remaining usage. Claude usage is checked every five minutes, and
-                    either provider can be checked on demand with Refresh.
+                    Codex, Claude, and Gemini (Antigravity) percentages use reported provider
+                    limits; reset schedules alone do not establish remaining usage. Usage is checked
+                    every five minutes, and connected providers can be checked on demand with
+                    Refresh.
                   </p>
                   {page === 'quota' && status.resetPlanner !== undefined && (
                     <ResetPlannerPanel
@@ -2083,6 +2116,14 @@ export function TailnetApp() {
                       Connected accounts<span>{accounts.length}</span>
                     </h2>
                     <div className={styles.actionRow}>
+                      <button
+                        type="button"
+                        className={styles.button}
+                        onClick={() => setLogin('antigravity')}
+                      >
+                        <ProviderIcon provider="antigravity" />
+                        Add Gemini account
+                      </button>
                       <button
                         type="button"
                         className={styles.button}
@@ -2126,7 +2167,9 @@ export function TailnetApp() {
                           <small>
                             {account.provider === 'codex'
                               ? `Priority ${account.priority}${reserveOf(account) > 0 ? ` · ${reserveOf(account)}% 5h reserve` : ''}`
-                              : 'Claude subscription'}
+                              : account.provider === 'antigravity'
+                                ? account.plan || 'Gemini subscription'
+                                : 'Claude subscription'}
                           </small>
                         </div>
                         {account.paused ? (
@@ -2305,6 +2348,13 @@ export function TailnetApp() {
                       value={status.gatewayUrl}
                       description="Use the gateway root as your Anthropic-compatible base URL. No API token is needed on your tailnet."
                     />
+                    <Endpoint
+                      label="Gemini API"
+                      value={
+                        status.gatewayUrl ? `${status.gatewayUrl.replace(/\/$/, '')}/v1beta` : ''
+                      }
+                      description="Use this base URL for Gemini-compatible clients. Gemini models are also available on the /v1 and Claude endpoints."
+                    />
                     <div className={styles.settingRows}>
                       <div>
                         <span>Proxy service</span>
@@ -2314,6 +2364,12 @@ export function TailnetApp() {
                         <span>Claude quota timer</span>
                         <strong>{status.claudeTimer}</strong>
                       </div>
+                      {status.antigravityTimer !== undefined && (
+                        <div>
+                          <span>Gemini quota timer</span>
+                          <strong>{status.antigravityTimer}</strong>
+                        </div>
+                      )}
                       <div>
                         <span>Quota source</span>
                         <strong>{status.source}</strong>
