@@ -359,6 +359,16 @@ account control: {"available":true,"accounts":[{"id":"${file}","provider":"antig
     expect(pauseFiles.get(ag.id)).toBe(file);
     expect(ag.windows).toHaveLength(2);
     expect(ag.windows[0].usedPercent).toBe(12.5);
+    const saved = parseLogin(
+      `credential saved at: 2026-10-10T14:37:00Z\nstate: succeeded\nsaved credential: ${file}\n`
+    );
+    const verify = () => verifySavedLogin(saved, [{ ...ag, paused: false }]).verification;
+    expect(verify()).toBe('scheduler-observed');
+    ag.antigravityUsage.status = 'error';
+    expect(verify()).toBe('pending');
+    ag.antigravityUsage.status = 'ok';
+    saved.savedAt = '2026-10-10T14:39:00Z';
+    expect(verify()).toBe('pending');
     expect(ag.antigravityUsage.groups).toHaveLength(2);
     expect(JSON.stringify(data)).not.toContain('alice@example.invalid');
   });

@@ -323,6 +323,7 @@ export function parseLogin(output) {
   const deviceUrl = output.match(/device URL:\s*(https:\/\/\S+)/i)?.[1];
   const claudeUrl = output.match(/^https:\/\/claude\.ai\/oauth\/authorize\S*$/m)?.[0];
   const antigravityUrl = output.match(/^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\S*$/m)?.[0];
+  const savedAt = output.match(/^credential saved at: (\S+)$/m)?.[1];
   const saved = [
     ...output.matchAll(
       /^saved credential: ((codex|claude|antigravity)(?:-[A-Za-z0-9._@+-]+)?\.json)$/gm
@@ -349,6 +350,7 @@ export function parseLogin(output) {
     state,
     ...(provider ? { provider } : {}),
     ...(savedFile ? { accountId: accountId(savedFile) } : {}),
+    ...(provider === 'antigravity' && savedAt ? { savedAt } : {}),
     ...(code ? { code } : {}),
     ...(deviceUrl || claudeUrl || antigravityUrl
       ? { url: deviceUrl || claudeUrl || antigravityUrl }
@@ -372,8 +374,14 @@ export function verifySavedLogin(login, accounts) {
       ? accounts.find((entry) => entry.id === 'claude-subscription')
       : undefined);
   const name = account?.alias || 'the account';
+  const gemini = account?.antigravityUsage;
+  const pendingGemini =
+    login.provider === 'antigravity' &&
+    (gemini?.status !== 'ok' ||
+      !(Date.parse(gemini.attemptedAt) > Date.parse(login.savedAt)) ||
+      !account.windows.some((window) => window.state === 'active'));
   const verification =
-    !account || !account.inRoster || !account.windows.length
+    !account || !account.inRoster || !account.windows.length || pendingGemini
       ? 'pending'
       : account.blocked
         ? 'auth-blocked'

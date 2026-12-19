@@ -276,14 +276,6 @@ export async function handler(req, res) {
         );
       return respond(res, 200, { ...dashboardStatus(updated), refreshErrors });
     }
-    if (url.pathname === '/api/quota/antigravity/refresh') {
-      if (!(await getStatus()).data.antigravityUsageRefreshAvailable)
-        return respond(res, 409, {
-          error: 'Install the Antigravity usage collector before refreshing provider quota.',
-        });
-      await helper('antigravity-usage-refresh');
-      return respond(res, 200, dashboardStatus((await getStatus(true)).data));
-    }
     if (url.pathname === '/api/quota/codex/refresh') {
       if (!(await getStatus()).data.codexUsageRefreshAvailable)
         return respond(res, 409, {
