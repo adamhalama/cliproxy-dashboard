@@ -42,17 +42,11 @@ export function resetUseConfirmation(entry: PlannedReset): string {
     : 'Use this Claude reset now? It clears only the limits listed for it above. At low usage most of its value is wasted.';
 }
 
-/** Calendar feed addresses on the dashboard's own host, or null when the address is unusable. */
-export function calendarLinks(
-  dashboardUrl: string
-): { subscribe: string; download: string } | null {
+export function calendarUrl(dashboardUrl: string): string | null {
   try {
     const url = new URL(dashboardUrl);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    return {
-      subscribe: `webcal://${url.host}/resets.ics`,
-      download: `${url.protocol}//${url.host}/resets.ics`,
-    };
+    return `${url.origin}/resets.ics`;
   } catch {
     return null;
   }
