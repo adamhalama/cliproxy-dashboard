@@ -24,20 +24,9 @@ if [[ -f "$state_dir/deployed-revision" ]] &&
   exit 0
 fi
 
-release=$(mktemp -d "$state_dir/releases/$revision.XXXXXX")
-git --git-dir="$state_dir/source.git" archive "$revision" | tar -x -C "$release"
-cd "$release"
-bun install --frozen-lockfile
-bun run verify
-# verify builds the upstream entry. Build the Tailnet entry LAST.
-bun run build:tailnet
-
-# Keep a concrete previous unit, which points at its untouched release and HTML.
+release=''
+install_started=0
 had_unit=0
-if [[ -f "$unit" ]]; then
-  cp "$unit" "$state_dir/previous.service"
-  had_unit=1
-fi
 rollback() {
   echo "Deployment failed for $revision; restoring the previous service" >&2
   if [[ "$had_unit" == 1 ]]; then
@@ -50,7 +39,32 @@ rollback() {
     systemctl --user daemon-reload
   fi
 }
-trap rollback ERR
+cleanup() {
+  # A build failure cannot have changed the unit. Once installation starts,
+  # keep the new tree until rollback succeeds in case the service still uses it.
+  if (( install_started )); then
+    rollback
+  fi
+  if [[ -n "$release" ]]; then
+    rm -rf -- "$release"
+  fi
+}
+trap cleanup EXIT
+
+release=$(mktemp -d "$state_dir/releases/$revision.XXXXXX")
+git --git-dir="$state_dir/source.git" archive "$revision" | tar -x -C "$release"
+cd "$release"
+bun install --frozen-lockfile
+bun run verify
+# verify builds the upstream entry. Build the Tailnet entry LAST.
+bun run build:tailnet
+
+# Keep a concrete previous unit, which points at its untouched release and HTML.
+if [[ -f "$unit" ]]; then
+  cp "$unit" "$state_dir/previous.service"
+  had_unit=1
+fi
+install_started=1
 bash deploy/install-user-service.sh
 healthy=0
 for _ in {1..20}; do
@@ -64,5 +78,5 @@ done
 [[ "$healthy" == 1 ]]
 printf '%s\n' "$revision" > "$state_dir/deployed-revision.new"
 mv "$state_dir/deployed-revision.new" "$state_dir/deployed-revision"
-trap - ERR
+trap - EXIT
 echo "Deployed and verified: $revision"

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -50,7 +50,7 @@ esac`
   executable(
     'bun',
     `echo "$*" >> "$FIXTURE/build.log"
-if [[ "$*" == 'run verify' && "$FAIL_VERIFY" == 1 ]]; then exit 1; fi`
+if [[ "$*" == "$FAIL_AT" ]]; then exit 42; fi`
   );
   executable('systemctl', 'echo "$*" >> "$FIXTURE/systemctl.log"');
   executable('sleep', 'exit 0');
@@ -71,7 +71,7 @@ esac`
         XDG_STATE_HOME: join(root, 'state'),
         XDG_CONFIG_HOME: config,
         FIXTURE: root,
-        FAIL_VERIFY: '0',
+        FAIL_AT: '',
         FAIL_HEALTH: '0',
         ...extra,
       },
@@ -83,6 +83,7 @@ esac`
 test('automatic deployment verifies before switching and skips the deployed revision', () => {
   const f = fixture();
   expect(f.run().status).toBe(0);
+  expect(readdirSync(join(f.state, 'releases'))).toHaveLength(1);
   expect(readFileSync(join(f.root, 'build.log'), 'utf8')).toBe(
     'install --frozen-lockfile\nrun verify\nrun build:tailnet\n'
   );
@@ -92,17 +93,29 @@ test('automatic deployment verifies before switching and skips the deployed revi
   expect(readFileSync(join(f.root, 'build.log'), 'utf8').split('\n')).toHaveLength(4);
 });
 
-test('a verification failure leaves the running service and revision unchanged', () => {
-  const f = fixture();
-  expect(f.run({ FAIL_VERIFY: '1' }).status).not.toBe(0);
-  expect(readFileSync(f.unit, 'utf8')).toBe('previous service\n');
-  expect(() => readFileSync(join(f.state, 'deployed-revision'))).toThrow();
-  expect(() => readFileSync(join(f.root, 'systemctl.log'))).toThrow();
-});
+test.each(['install --frozen-lockfile', 'run verify', 'run build:tailnet'])(
+  'a failed %s removes only the incomplete release without touching the service',
+  (stage) => {
+    const f = fixture();
+    const releases = join(f.state, 'releases');
+    const active = join(releases, 'previous.123456');
+    mkdirSync(active, { recursive: true });
+    writeFileSync(join(active, 'dashboard.html'), 'running');
+    writeFileSync(join(f.state, 'deployed-revision'), 'previous\n');
+
+    expect(f.run({ FAIL_AT: stage }).status).toBe(42);
+    expect(readdirSync(releases)).toEqual(['previous.123456']);
+    expect(readFileSync(join(active, 'dashboard.html'), 'utf8')).toBe('running');
+    expect(readFileSync(f.unit, 'utf8')).toBe('previous service\n');
+    expect(readFileSync(join(f.state, 'deployed-revision'), 'utf8')).toBe('previous\n');
+    expect(() => readFileSync(join(f.root, 'systemctl.log'))).toThrow();
+  }
+);
 
 test('a failed health check restores and restarts the previous service', () => {
   const f = fixture();
   expect(f.run({ FAIL_HEALTH: '1' }).status).not.toBe(0);
+  expect(readdirSync(join(f.state, 'releases'))).toEqual([]);
   expect(readFileSync(f.unit, 'utf8')).toBe('previous service\n');
   expect(() => readFileSync(join(f.state, 'deployed-revision'))).toThrow();
   expect(readFileSync(join(f.root, 'systemctl.log'), 'utf8')).toContain(

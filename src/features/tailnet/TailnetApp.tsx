@@ -761,13 +761,17 @@ export function EditAccount({
   const [error, setError] = useState('');
   // A reserve is editable only while the running plugin enforces it; older plugins drop it.
   const reserveEditable = !!plugin?.reserveEnforced && account.reserveFiveHourPercent != null;
-  const noFiveHourWindow =
+  const weeklyOnly =
     account.windows.length > 0 && !account.windows.some((window) => window.kind === 'five_hour');
+  const maxReserve = weeklyOnly ? savedReserve : 99;
   const reserveChanged = reserveEditable && Number(reserve) !== savedReserve;
   const changed =
     alias.trim() !== account.alias || Number(priority) !== account.priority || reserveChanged;
+  const canSave =
+    !pending && !readOnly && changed && (!reserveChanged || Number(reserve) <= maxReserve);
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (!canSave) return;
     setPending(true);
     setError('');
     try {
@@ -829,10 +833,10 @@ export function EditAccount({
               type="number"
               required
               min="0"
-              max="99"
+              max={maxReserve}
               step="1"
               value={reserve}
-              disabled={!reserveEditable}
+              disabled={!reserveEditable || maxReserve === 0}
               onChange={(event) => setReserve(event.target.value)}
               aria-describedby="reserve-help"
             />
@@ -843,8 +847,8 @@ export function EditAccount({
               ? plugin?.version
                 ? `The running scheduler plugin (${plugin.version}) does not enforce reserves.`
                 : 'Reserve enforcement could not be confirmed on the server.'
-              : noFiveHourWindow
-                ? 'This account reports no five-hour window, so a reserve has no effect.'
+              : weeklyOnly
+                ? 'This account reports only weekly usage. The scheduler skips accounts with a nonzero reserve when no five-hour reading is available. Use 0 to keep this account eligible.'
                 : 'New requests skip this account once this share of its five-hour window is left, until the window resets. Use 0 to turn it off.'}
           </span>
         </label>
@@ -865,11 +869,7 @@ export function EditAccount({
           <button type="button" className={styles.button} disabled={pending} onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="submit"
-            className={styles.primaryButton}
-            disabled={pending || !changed || readOnly}
-          >
+          <button type="submit" className={styles.primaryButton} disabled={!canSave}>
             {pending ? 'Saving…' : 'Save changes'}
           </button>
         </div>

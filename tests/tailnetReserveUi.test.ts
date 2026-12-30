@@ -107,16 +107,35 @@ describe('five-hour reserve setting', () => {
     expect(dialog({ plugin: null })).toContain('could not be confirmed');
   });
 
-  test('explains that a weekly-only account has no five-hour window to reserve', () => {
-    const html = dialog({
-      account: { ...plus, reserveFiveHourPercent: 0, windows: [{ ...window, kind: 'weekly' }] },
-    });
-    expect(html).toContain('reports no five-hour window');
+  const weeklyOnly: Account = { ...plus, windows: [{ ...window, kind: 'weekly' }] };
+
+  test('prevents adding a reserve to a weekly-only account and explains why', () => {
+    const html = dialog({ account: { ...weeklyOnly, reserveFiveHourPercent: 0 } });
+    expect(html).toMatch(/min="0" max="0"[^>]*disabled[^>]*value="0"/);
+    expect(html).toContain('scheduler skips accounts with a nonzero reserve');
   });
 
-  test('a read-only preview cannot save', () => {
-    const html = dialog({ readOnly: true });
+  test('allows clearing a weekly-only reserve but caps it at the saved value', () => {
+    const html = dialog({ account: weeklyOnly });
+    expect(html).toMatch(/min="0" max="10"[^>]*value="10"/);
+    expect(html).not.toMatch(/max="10"[^>]*disabled/);
+    expect(html).toContain('Use 0');
+  });
+
+  test('does not infer weekly-only from missing observations', () => {
+    const html = dialog({ account: { ...plus, windows: [], reserveFiveHourPercent: 0 } });
+    expect(html).toContain('max="99"');
+    expect(html).not.toMatch(/max="99"[^>]*disabled/);
+  });
+
+  test('a read-only preview cannot save a changed form', () => {
+    // Saving trims the alias, so trailing whitespace makes this form dirty on render.
+    const account = { ...plus, alias: 'Plus ' };
+    const submit = /<button type="submit"[^>]*disabled/;
+    expect(dialog({ account })).toMatch(/<button type="submit"/);
+    expect(dialog({ account })).not.toMatch(submit);
+    const html = dialog({ account, readOnly: true });
     expect(html).toContain('This preview is read-only');
-    expect(html).toMatch(/<button type="submit"[^>]*disabled/);
+    expect(html).toMatch(submit);
   });
 });
