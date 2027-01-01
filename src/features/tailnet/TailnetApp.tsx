@@ -761,8 +761,12 @@ export function EditAccount({
   const [error, setError] = useState('');
   // A reserve is editable only while the running plugin enforces it; older plugins drop it.
   const reserveEditable = !!plugin?.reserveEnforced && account.reserveFiveHourPercent != null;
-  const weeklyOnly =
+  const noFiveHourReading =
     account.windows.length > 0 && !account.windows.some((window) => window.kind === 'five_hour');
+  // The scheduler never routes to a Plus account without a reserve, so the weekly-only cap
+  // must not apply to one. The server repeats this check in isWeeklyOnly.
+  const plus = account.plan === 'Plus';
+  const weeklyOnly = noFiveHourReading && !plus;
   const maxReserve = weeklyOnly ? savedReserve : 99;
   const reserveChanged = reserveEditable && Number(reserve) !== savedReserve;
   const changed =
@@ -847,9 +851,19 @@ export function EditAccount({
               ? plugin?.version
                 ? `The running scheduler plugin (${plugin.version}) does not enforce reserves.`
                 : 'Reserve enforcement could not be confirmed on the server.'
-              : weeklyOnly
-                ? 'This account reports only weekly usage. The scheduler skips accounts with a nonzero reserve when no five-hour reading is available. Use 0 to keep this account eligible.'
-                : 'New requests skip this account once this share of its five-hour window is left, until the window resets. Use 0 to turn it off.'}
+              : plus
+                ? `${
+                    noFiveHourReading
+                      ? 'The latest usage has no five-hour reading. The scheduler skips this account until it gets one.'
+                      : 'New requests skip this account once this share of its five-hour window is left, until the window resets.'
+                  } Keep at least 1%: the scheduler never uses a Plus account with a reserve of 0.`
+                : weeklyOnly
+                  ? `This account reports only weekly usage. The scheduler skips accounts with a nonzero reserve when no five-hour reading is available. ${
+                      account.plan === 'Codex'
+                        ? 'Use 0 to keep this account eligible, unless it is a Plus account, which always needs a reserve.'
+                        : 'Use 0 to keep this account eligible.'
+                    }`
+                  : 'New requests skip this account once this share of its five-hour window is left, until the window resets. Use 0 to turn it off.'}
           </span>
         </label>
         <div className={styles.notice}>

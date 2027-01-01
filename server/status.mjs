@@ -112,16 +112,17 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
       accounts.push(entry);
       authFiles.set(entry.id, line);
     } else if (/^codex-[A-Za-z0-9._@+-]+\.json$/.test(line)) {
-      const plan = line.includes('prolite')
-        ? 'Business Pro Lite'
-        : line.endsWith('-team.json')
-          ? 'Team'
-          : line.endsWith('-plus.json')
-            ? 'Plus'
+      // The scheduler treats any -plus.json login as Plus, so test that suffix first.
+      const plan = /-plus\.json$/i.test(line)
+        ? 'Plus'
+        : line.includes('prolite')
+          ? 'Business Pro Lite'
+          : line.endsWith('-team.json')
+            ? 'Team'
             : 'Codex';
       const identity = line
         .replace(/^codex-(?:[a-f0-9]+-)?/, '')
-        .replace(/-(?:self-serve-business-prolite|team|plus)\.json$/, '');
+        .replace(/-(?:self-serve-business-prolite|team|plus)\.json$/i, '');
       account = {
         id: accountId(line),
         provider: 'codex',
@@ -316,6 +317,17 @@ export function parseStatus(output, fetchedAt = new Date().toISOString()) {
     authFiles,
     pauseFiles,
   };
+}
+
+// Mirrors EditAccount in TailnetApp.tsx. The scheduler skips a non-Plus account that has a
+// reserve but no five-hour reading. Plus accounts always need a reserve, so they are exempt,
+// and an account with no observations is not known to be weekly-only.
+export function isWeeklyOnly(account) {
+  return (
+    account.plan !== 'Plus' &&
+    account.windows.length > 0 &&
+    !account.windows.some((window) => window.kind === 'five_hour')
+  );
 }
 
 export function parseLogin(output) {
