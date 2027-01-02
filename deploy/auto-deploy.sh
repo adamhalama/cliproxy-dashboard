@@ -24,6 +24,42 @@ if [[ -f "$state_dir/deployed-revision" ]] &&
   exit 0
 fi
 
+release=''
+install_started=0
+had_unit=0
+rollback() {
+  echo "Deployment failed for $revision; restoring the previous service" >&2
+  # cleanup tests this function, which turns errexit off, so chain every step.
+  if [[ "$had_unit" == 1 ]]; then
+    cp "$state_dir/previous.service" "$unit" &&
+      systemctl --user daemon-reload &&
+      systemctl --user restart cliproxy-dashboard.service
+  else
+    service_stopped &&
+      rm -f "$unit" &&
+      systemctl --user daemon-reload
+  fi
+}
+service_stopped() {
+  # Stopping a unit that never loaded fails, so also accept an explicit inactive state.
+  systemctl --user stop cliproxy-dashboard.service ||
+    [[ $(systemctl --user show --property=ActiveState --value cliproxy-dashboard.service) == inactive ]]
+}
+cleanup() {
+  # Finish the rollback even if systemd is stopping this whole control group.
+  trap '' HUP INT TERM
+  # A build failure cannot have changed the unit. Once installation starts,
+  # keep the new tree unless rollback succeeds: the service may still use it.
+  if (( install_started )) && ! rollback; then
+    echo "Rollback could not be confirmed; keeping $release" >&2
+    return
+  fi
+  if [[ -n "$release" ]]; then
+    rm -rf -- "$release"
+  fi
+}
+trap cleanup EXIT
+
 release=$(mktemp -d "$state_dir/releases/$revision.XXXXXX")
 git --git-dir="$state_dir/source.git" archive "$revision" | tar -x -C "$release"
 cd "$release"
@@ -33,24 +69,11 @@ bun run verify
 bun run build:tailnet
 
 # Keep a concrete previous unit, which points at its untouched release and HTML.
-had_unit=0
 if [[ -f "$unit" ]]; then
   cp "$unit" "$state_dir/previous.service"
   had_unit=1
 fi
-rollback() {
-  echo "Deployment failed for $revision; restoring the previous service" >&2
-  if [[ "$had_unit" == 1 ]]; then
-    cp "$state_dir/previous.service" "$unit"
-    systemctl --user daemon-reload
-    systemctl --user restart cliproxy-dashboard.service
-  else
-    systemctl --user stop cliproxy-dashboard.service || true
-    rm -f "$unit"
-    systemctl --user daemon-reload
-  fi
-}
-trap rollback ERR
+install_started=1
 bash deploy/install-user-service.sh
 healthy=0
 for _ in {1..20}; do
@@ -62,7 +85,10 @@ for _ in {1..20}; do
   sleep 0.5
 done
 [[ "$healthy" == 1 ]]
+# Record the release and disarm cleanup as one step. A signal in between would
+# roll back a revision that later runs skip as already deployed.
+trap '' HUP INT TERM
 printf '%s\n' "$revision" > "$state_dir/deployed-revision.new"
 mv "$state_dir/deployed-revision.new" "$state_dir/deployed-revision"
-trap - ERR
+trap - EXIT
 echo "Deployed and verified: $revision"

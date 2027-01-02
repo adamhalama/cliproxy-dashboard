@@ -94,7 +94,9 @@ describe('five-hour reserve setting', () => {
     expect(html).toContain('Five-hour reserve');
     expect(html).toMatch(/<input type="number" required="" min="0" max="99"[^>]*value="10"/);
     expect(html).not.toMatch(/max="99"[^>]*disabled/);
-    expect(html).toContain('Use 0 to turn it off');
+    expect(html).toContain('Keep at least 1%');
+    expect(html).not.toContain('Use 0');
+    expect(dialog({ account: { ...plus, plan: 'Team' } })).toContain('Use 0 to turn it off');
   });
 
   test('is locked when the plugin cannot enforce it or the version is unknown', () => {
@@ -107,16 +109,57 @@ describe('five-hour reserve setting', () => {
     expect(dialog({ plugin: null })).toContain('could not be confirmed');
   });
 
-  test('explains that a weekly-only account has no five-hour window to reserve', () => {
-    const html = dialog({
-      account: { ...plus, reserveFiveHourPercent: 0, windows: [{ ...window, kind: 'weekly' }] },
-    });
-    expect(html).toContain('reports no five-hour window');
+  const weeklyOnly: Account = {
+    ...plus,
+    plan: 'Business Pro Lite',
+    windows: [{ ...window, kind: 'weekly' }],
+  };
+
+  test.each([0, 10])(
+    'keeps a %d% Plus reserve editable while its five-hour reading is missing',
+    (reserveFiveHourPercent) => {
+      const html = dialog({ account: { ...weeklyOnly, plan: 'Plus', reserveFiveHourPercent } });
+      expect(html).toContain('max="99"');
+      expect(html).not.toMatch(/max="99"[^>]*disabled/);
+      expect(html).toContain('no five-hour reading');
+      expect(html).toContain('never uses a Plus account with a reserve of 0');
+      expect(html).not.toContain('Use 0');
+    }
+  );
+
+  test('does not promise that 0 is safe when the plan is unknown', () => {
+    expect(dialog({ account: { ...weeklyOnly, plan: 'Codex' } })).toContain(
+      'unless it is a Plus account'
+    );
   });
 
-  test('a read-only preview cannot save', () => {
-    const html = dialog({ readOnly: true });
+  test('prevents adding a reserve to a weekly-only account and explains why', () => {
+    const html = dialog({ account: { ...weeklyOnly, reserveFiveHourPercent: 0 } });
+    expect(html).toMatch(/min="0" max="0"[^>]*disabled[^>]*value="0"/);
+    expect(html).toContain('scheduler skips accounts with a nonzero reserve');
+  });
+
+  test('allows clearing a weekly-only reserve but caps it at the saved value', () => {
+    const html = dialog({ account: weeklyOnly });
+    expect(html).toMatch(/min="0" max="10"[^>]*value="10"/);
+    expect(html).not.toMatch(/max="10"[^>]*disabled/);
+    expect(html).toContain('Use 0 to keep this account eligible.');
+  });
+
+  test('does not infer weekly-only from missing observations', () => {
+    const html = dialog({ account: { ...weeklyOnly, windows: [], reserveFiveHourPercent: 0 } });
+    expect(html).toContain('max="99"');
+    expect(html).not.toMatch(/max="99"[^>]*disabled/);
+  });
+
+  test('a read-only preview cannot save a changed form', () => {
+    // Saving trims the alias, so trailing whitespace makes this form dirty on render.
+    const account = { ...plus, alias: 'Plus ' };
+    const submit = /<button type="submit"[^>]*disabled/;
+    expect(dialog({ account })).toMatch(/<button type="submit"/);
+    expect(dialog({ account })).not.toMatch(submit);
+    const html = dialog({ account, readOnly: true });
     expect(html).toContain('This preview is read-only');
-    expect(html).toMatch(/<button type="submit"[^>]*disabled/);
+    expect(html).toMatch(submit);
   });
 });

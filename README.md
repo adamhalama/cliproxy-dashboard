@@ -52,10 +52,12 @@ The timer checks this fork's `main` every minute. For each new commit it creates
 an isolated release, installs the locked dependencies, runs `bun run verify`,
 and builds `build:tailnet` last. Only a passing build replaces the dashboard
 service. It checks `/api/health` and compares the served HTML with that release;
-a failed activation restores the previous service. No GitHub runner, inbound
-webhook, or new deployment secret is required. GitHub access uses the server's
-existing Git configuration. A network or build failure leaves production as-is
-and retries on the next tick. Deployment takes the build time plus up to a minute.
+a failed activation restores the previous service. If that rollback cannot be
+confirmed, the new release is kept because the service may still use it. No
+GitHub runner, inbound webhook, or new deployment secret is required. GitHub
+access uses the server's existing Git configuration. A network or build failure
+leaves production as-is and retries on the next tick. Deployment takes the build
+time plus up to a minute.
 
 ```sh
 systemctl --user list-timers cliproxy-dashboard-deploy.timer

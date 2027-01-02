@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { parseStatus, parseLogin, verifyLoginStatus } from './status.mjs';
+import { isWeeklyOnly, parseStatus, parseLogin, verifyLoginStatus } from './status.mjs';
 import { proxyApi } from './api-bridge.mjs';
 import { RESET_TARGET, parseResetResult } from './reset-planner.mjs';
 
@@ -325,7 +325,8 @@ export async function handler(req, res) {
       });
     }
     if (url.pathname === '/api/accounts/priority') {
-      const status = await getStatus();
+      // Re-read immediately before writing: an open dialog can hold an outdated reserve.
+      const status = await getStatus(true);
       const filename = status.authFiles.get(body.id);
       const account = status.data.accounts.find((entry) => entry.id === body.id);
       const reserve = body.reserveFiveHourPercent;
@@ -353,6 +354,11 @@ export async function handler(req, res) {
         return respond(res, 409, {
           error:
             'The running scheduler plugin does not enforce five-hour reserves. Install the reserve plugin first.',
+        });
+      if (reserve > (account.reserveFiveHourPercent ?? 0) && isWeeklyOnly(account))
+        return respond(res, 409, {
+          error:
+            'This account reports only weekly usage, so the scheduler would skip it with a five-hour reserve. Refresh accounts, then lower or clear the reserve instead.',
         });
       if (!settingsChanged && !reserveChanged)
         return respond(res, 200, { message: 'No changes to save.' });
